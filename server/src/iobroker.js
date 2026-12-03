@@ -85,6 +85,9 @@ export class IoBrokerSource extends EventEmitter {
     this.states = new Map();
     /** state id -> object info (name, type, role, unit, ...) of the whole installation, for search and discovery */
     this.objects = new Map();
+    /** Full state, channel, device and enum objects for adapter-independent discovery. */
+    this.discoveryObjects = new Map();
+    this.discoveryReady = Promise.resolve();
     /** state ids the app needs (from the configuration) */
     this.wanted = new Set();
     /** state ids subscribed on the current connection */
@@ -287,12 +290,17 @@ export class IoBrokerSource extends EventEmitter {
 
   /** Loads all state objects of the installation (for the datapoint search and the discovery). */
   loadObjects() {
+    const client = this.client;
+    const generation = this.generation;
     this.client.emit('getObjectView', 'system', 'state', { startkey: '', endkey: '\u9999' }, (err, res) => {
+      if (client !== this.client || generation !== this.generation) return;
       if (this.denied(err) || err || !res?.rows) return;
       this.permissionDenied = false;
       this.objects.clear();
+      this.discoveryObjects.clear();
       for (const row of res.rows) {
         const c = row.value?.common || {};
+        this.discoveryObjects.set(row.id, { ...row.value, _id: row.id, type: 'state', common: c });
         this.objects.set(row.id, {
           id: row.id,
           name: nameOf(c.name),
@@ -307,6 +315,27 @@ export class IoBrokerSource extends EventEmitter {
       }
       this.emit('objects');
       this.emit('connection');
+      this.discoveryReady = Promise.all(['channel', 'device', 'enum'].map((type) => new Promise((resolve) => {
+        let finished = false;
+        const receive = (viewErr, view) => {
+          if (finished) return;
+          finished = true;
+          clearTimeout(timer);
+          if (client === this.client && generation === this.generation && !this.denied(viewErr)) {
+            if (viewErr || !view?.rows) {
+              this.error = `ioBroker-Objekte (${type}) konnten nicht geladen werden: ${viewErr || 'Keine Antwort'}`;
+              this.emit('connection');
+            } else {
+              for (const row of view.rows) this.discoveryObjects.set(row.id, { ...row.value, _id: row.id, type });
+              this.emit('objects');
+            }
+          }
+          resolve();
+        };
+        const timer = setTimeout(() => receive('Zeitüberschreitung'), 5000);
+        timer.unref();
+        client.emit('getObjectView', 'system', type, { startkey: '', endkey: '\u9999' }, receive);
+      })));
     });
   }
 

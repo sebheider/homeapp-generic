@@ -5,7 +5,10 @@
  * devices (lights, thermostats, blinds, sensors, climate units, heat pump, robotic mowers,
  * energy system) together with rooms and scenes.
  *
- * Supported adapters:
+ * ioBroker roles and enum.functions.* are detected with @iobroker/type-detector;
+ * enum.rooms.* takes precedence over room guesses.
+ *
+ * Additional adapter-specific mappings (also used when metadata is missing):
  *   - hue            (lights, smart plugs, scene buttons of room groups)
  *   - hm-rpc         (Homematic / HomematicIP: thermostats, blinds, switches, dimmers, sensors)
  *   - e3dc-rscp      (E3/DC home power station: PV, battery, grid, house, wallbox)
@@ -25,18 +28,23 @@ import { discoverDaikin } from './discovery/daikin.js';
 import { discoverE3dc } from './discovery/e3dc.js';
 import { discoverHomematic } from './discovery/homematic.js';
 import { discoverHue } from './discovery/hue.js';
-import { RoomBook } from './discovery/names.js';
+import { enumRoomLookup, objectName, RoomBook } from './discovery/names.js';
+import { discoverGeneric } from './discovery/generic.js';
 import { discoverNavimow } from './discovery/navimow.js';
 import { discoverWeatherStation, weatherStationStates } from './discovery/weatherman.js';
 
 /**
  * Runs the discovery.
- * @param {Map<string, object>} objects  ioBroker state objects (id -> common info)
+ * @param {Map<string, object>} objects  Full ioBroker objects or legacy state info (id -> common info)
  * @param {(id: string) => Promise<unknown>} read  reads the current value of a state (used for names)
  */
 export async function discover(objects, read) {
-  const all = [...objects.values()];
-  const byId = objects;
+  const byId = new Map([...objects].filter(([, o]) => !o.common || o.type === 'state').map(([id, o]) => {
+    const c = o.common || o;
+    return [id, { ...c, id, name: objectName(c.name) }];
+  }));
+  const all = [...byId.values()];
+  const explicitRoom = enumRoomLookup(objects);
   const rooms = new RoomBook();
   const devices = [];
   const scenes = [];
@@ -45,7 +53,7 @@ export async function discover(objects, read) {
   const add = (device, roomKey) => devices.push({ ...device, _room: roomKey });
   /** All objects whose id matches `re` and that satisfy `pred`. */
   const matching = (re, pred = () => true) => all.filter((o) => re.test(o.id) && pred(o));
-  const ctx = { all, byId, rooms, add, matching, read, scenes };
+  const ctx = { all, byId, objects, rooms, add, matching, read, scenes };
 
   // fixed order: devices with equal room, type and name (the final sort is stable) and scenes keep it
   discoverHue(ctx);
@@ -55,11 +63,14 @@ export async function discover(objects, read) {
   discoverWeatherStation(ctx);
   await discoverNavimow(ctx);
   const weatherStates = weatherStationStates(ctx);
+  // Keep proven adapter-specific mappings (and their stable ids) as a compatibility fallback.
+  discoverGeneric({ ...ctx, objects, devices });
 
   /* ----------------------------------------------------------- finish ---- */
   const roomMap = new Map();
   for (const d of devices) {
-    const r = rooms.resolve(d._room);
+    const roomName = explicitRoom(Object.values(d.states));
+    const r = rooms.resolve(roomName ? rooms.key(roomName, null) : d._room);
     roomMap.set(r.id, r);
     d.room = r.id;
     delete d._room;
@@ -68,7 +79,9 @@ export async function discover(objects, read) {
     if (stripped && stripped !== d.name && stripped.length > 2) d.name = stripped[0].toUpperCase() + stripped.slice(1);
   }
   // Light scenes: "all lights off" built from every discovered light/plug
-  const lightPowers = devices.filter((d) => (d.type === 'light' || d.type === 'switch') && !/kaffee/i.test(d.name));
+  const lightPowers = devices.filter((d) =>
+    (d.type === 'light' || (d.type === 'switch' && !d.id.startsWith('auto_'))) &&
+    (d.states.power || d.states.brightness) && !/kaffee/i.test(d.name));
   if (lightPowers.length) {
     scenes.unshift({
       id: 'alle_lichter_aus',

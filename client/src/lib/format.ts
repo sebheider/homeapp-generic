@@ -40,6 +40,18 @@ export const toNum = (v: unknown, fallback = 0) => {
 /** Limits `v` to the range a..b. */
 export const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
+/** Converts a hardware position range to the UI's 0..100 percent and back. */
+export function positionScale(min: number, max: number, invert = false) {
+  if (max <= min) throw new Error('Ungültiger Positionsbereich: Maximum muss größer als Minimum sein.');
+  return {
+    percent: (value: unknown) => {
+      const percent = clamp((toNum(value, min) - min) / (max - min) * 100, 0, 100);
+      return invert ? 100 - percent : percent;
+    },
+    value: (percent: number) => min + (invert ? 100 - percent : percent) / 100 * (max - min),
+  };
+}
+
 /** Number with at least two digits ("07"), e.g. for the digits of a clock. */
 export const pad2 = (n: number) => String(n).padStart(2, '0');
 

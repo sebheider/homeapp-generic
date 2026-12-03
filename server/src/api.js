@@ -146,7 +146,8 @@ export function registerApiRoutes(app, {
       return res.status(409).json({ error: 'Die automatische Erkennung benötigt eine bestehende ioBroker-Verbindung (kein Demo-Modus).' });
     }
     try {
-      res.json(await discover(source.objects, (id) => source.read(id)));
+      await source.discoveryReady;
+      res.json(await discover(source.discoveryObjects?.size ? source.discoveryObjects : source.objects, (id) => source.read(id)));
     } catch (err) {
       res.status(500).json({ error: err.message });
     }

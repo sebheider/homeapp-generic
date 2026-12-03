@@ -3,6 +3,17 @@
 Alle nennenswerten Änderungen an diesem Projekt. Das Format orientiert sich an
 [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), die Versionierung an [SemVer](https://semver.org/lang/de/).
 
+## [2.9.0] – 2026-12-03
+
+Adapterunabhängige Geräteerkennung für ioBroker.
+
+### Hinzugefügt
+- Geräte werden anhand von ioBroker-Rollen und Funktionsaufzählungen mit `@iobroker/type-detector` adapterunabhängig vorgeschlagen. Raumzuordnungen aus `enum.rooms.*` haben Vorrang vor der bisherigen Namensauswertung.
+- Rollläden mit abweichenden Wertebereichen, etwa 0 bis 1, werden auf die Prozentanzeige umgerechnet.
+
+### Geändert
+- Die bisherigen Adapterregeln bleiben als Fallback und für Spezialfunktionen erhalten. Hue-Szenen werden für alle Gruppen erkannt; E3/DC- und WeatherMan-kompatible MQTT-Datenpunkte unterstützen beliebige Instanzen.
+
 ## [2.8.0] – 2026-11-26
 
 Wetteranimationen für die Übersicht.

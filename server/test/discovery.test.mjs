@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { discover } from '../src/discovery.js';
 import { objects, read } from './fixtures/discovery-objects.mjs';
+import { IoBrokerSource } from '../src/iobroker.js';
 
 const result = await discover(objects, read);
 const device = (id) => result.devices.find((d) => d.id === id);
@@ -141,4 +142,161 @@ test('"all lights off" scene, sorting and room list', () => {
   assert.deepEqual(result.rooms.find((r) => r.id === 'kueche'), { id: 'kueche', name: 'Küche', icon: 'cooking' });
   const ids = result.devices.map((d) => d.room);
   assert.deepEqual(ids, [...ids].sort((a, b) => a.localeCompare(b)), 'devices are grouped by room');
+});
+
+const installation = (list) => new Map(list.map((o) => [o._id, o]));
+const state = (_id, role, type, write, extra = {}) => ({
+  _id, type: 'state', common: { name: _id.split('.').pop(), role, type, read: true, write, ...extra },
+});
+
+test('generic controls use roles, function enums and inherited room enums without duplicates', async () => {
+  const list = [
+    { _id: 'zigbee.2.lamp', type: 'device', common: { name: 'Stehlampe' } },
+    state('zigbee.2.lamp.on', 'switch.light', 'boolean', true),
+    state('zigbee.2.lamp.level', 'level.dimmer', 'number', true, { min: 0, max: 254 }),
+    { _id: 'shelly.3.relay', type: 'channel', common: { name: 'Deckenlampe' } },
+    state('shelly.3.relay.on', 'switch', 'boolean', true),
+    state('custom.4.shutter.position', 'level.blind', 'number', true, { min: 0, max: 1 }),
+    state('custom.4.heating.target', 'level.temperature', 'number', true, { min: 7, max: 28, step: 0.25 }),
+    state('custom.4.heating.current', 'value.temperature', 'number', false, { unit: '°C' }),
+    state('custom.4.heating.humidity', 'value.humidity', 'number', false, { unit: '%' }),
+    state('custom.4.sensor.temperature', 'value.temperature', 'number', false),
+    state('custom.4.sensor.humidity', 'value.humidity', 'number', false),
+    state('custom.4.contact.open', 'sensor.window', 'boolean', false),
+    { _id: 'enum.functions.light', type: 'enum', common: { name: { de: 'Licht', en: 'Light' }, members: ['shelly.3.relay'] } },
+    { _id: 'enum.rooms.study', type: 'enum', common: { name: { de: 'Arbeitsraum' }, members: ['zigbee.2.lamp', 'shelly.3.relay', 'custom.4'] } },
+    { _id: 'enum.rooms.hall', type: 'enum', common: { name: 'Eingang', members: ['custom.4.contact.open'] } },
+  ];
+  const proposal = await discover(installation(list), async () => undefined);
+  const byState = (id) => proposal.devices.find((d) => Object.values(d.states).includes(id));
+  const lamp = byState('zigbee.2.lamp.level');
+  assert.equal(lamp.type, 'light');
+  assert.equal(lamp.name, 'Stehlampe');
+  assert.deepEqual(lamp.states, { power: 'zigbee.2.lamp.on', brightness: 'zigbee.2.lamp.level' });
+  assert.equal(lamp.options.brightnessMax, 254);
+  assert.equal(lamp.room, 'arbeitsraum', 'enum room overrides the old Stehlampe -> Wohnzimmer guess');
+  assert.equal(byState('shelly.3.relay.on').type, 'light', 'function enum distinguishes a light from a socket');
+  assert.deepEqual(byState('custom.4.shutter.position').options, { positionMin: 0, positionMax: 1 });
+  const thermostat = byState('custom.4.heating.target');
+  assert.deepEqual(thermostat.states, { target: 'custom.4.heating.target', current: 'custom.4.heating.current' });
+  assert.deepEqual(thermostat.options, { min: 7, max: 28, step: 0.25 });
+  assert.equal(byState('custom.4.heating.humidity').options.kind, 'humidity');
+  assert.equal(byState('custom.4.sensor.temperature').options.kind, 'temperature');
+  assert.equal(byState('custom.4.sensor.humidity').options.kind, 'humidity');
+  assert.equal(byState('custom.4.contact.open').options.kind, 'window');
+  assert.equal(byState('custom.4.contact.open').room, 'eingang');
+  const ids = proposal.devices.flatMap((d) => Object.values(d.states));
+  assert.equal(new Set(ids).size, ids.length);
+});
+
+test('legacy rules remain a fallback without roles, channels or enums', async () => {
+  const sparse = new Map([...objects].map(([id, o]) => [id, { ...o, role: undefined }]));
+  const proposal = await discover(sparse, read);
+  assert.ok(proposal.devices.some((d) => d.id === 'hm_hm_rpc_0_therm1_1'));
+  assert.ok(proposal.devices.some((d) => d.type === 'climate'));
+  assert.ok(proposal.energy);
+  assert.ok(proposal.weather);
+});
+
+test('explicit room enums also override legacy adapter guesses, including state over channel', async () => {
+  const list = new Map(objects);
+  list.set('enum.rooms.lamp', { type: 'enum', common: { name: 'Leseraum', members: ['hue.0.Stehlampe'] } });
+  list.set('enum.rooms.sensor', { type: 'enum', common: { name: 'Archiv', members: ['hm-rpc.0.TEMP1.1'] } });
+  list.set('enum.rooms.state', { type: 'enum', common: { name: 'Labor', members: ['hm-rpc.0.TEMP1.1.TEMPERATURE'] } });
+  const proposal = await discover(list, read);
+  assert.equal(proposal.devices.find((d) => d.id === 'hue_stehlampe').room, 'leseraum');
+  assert.equal(proposal.devices.find((d) => d.id === 'hm_hm_rpc_0_temp1_1_temp').room, 'labor');
+  assert.equal(proposal.devices.find((d) => d.id === 'hm_hm_rpc_0_temp1_1_hum').room, 'archiv');
+});
+
+test('nonzero instances, arbitrary weather topics and Hue scene groups are discovered', async () => {
+  const list = new Map([
+    ['e3dc-rscp.5.EMS.POWER_PV', { id: 'e3dc-rscp.5.EMS.POWER_PV', name: 'PV', type: 'number' }],
+    ['e3dc-rscp.5.EMS.POWER_HOME', { id: 'e3dc-rscp.5.EMS.POWER_HOME', name: 'Haus', type: 'number' }],
+    ['e3dc-rscp.7.EMS.POWER_GRID', { id: 'e3dc-rscp.7.EMS.POWER_GRID', name: 'Netz', type: 'number' }],
+    ['mqtt.3.Garden.station.temperatur', { id: 'mqtt.3.Garden.station.temperatur', name: 'Temperatur', type: 'number' }],
+    ['mqtt.3.Garden.station.wind_spitze', { id: 'mqtt.3.Garden.station.wind_spitze', name: 'Wind', type: 'number' }],
+    ['mqtt.4.Other.temperatur', { id: 'mqtt.4.Other.temperatur', name: 'Temperatur', type: 'number' }],
+    ['hue.2.Bridge.Buero.scene_Lesen', { id: 'hue.2.Bridge.Buero.scene_Lesen', name: 'Scene Lesen', role: 'button', type: 'boolean' }],
+  ]);
+  const proposal = await discover(list, async () => undefined);
+  assert.deepEqual(proposal.energy.states, { production: 'e3dc-rscp.5.EMS.POWER_PV', consumption: 'e3dc-rscp.5.EMS.POWER_HOME' });
+  assert.deepEqual(proposal.weather.states, { temperature: 'mqtt.3.Garden.station.temperatur', windGust: 'mqtt.3.Garden.station.wind_spitze' });
+  assert.equal(proposal.scenes.find((s) => s.id === 'hue_buero_lesen').actions[0].state, 'hue.2.Bridge.Buero.scene_Lesen');
+});
+
+test('partial legacy WeatherMan data still feeds the dashboard without a temperature state', async () => {
+  const id = 'mqtt.0.WeatherMan.lux';
+  const proposal = await discover(new Map([[id, { id, name: 'lux', type: 'number' }]]), read);
+  assert.deepEqual(proposal.weather, { states: { lux: id } });
+  assert.equal(proposal.devices[0].id, 'weather_lux');
+});
+
+test('generic sockets and color-only lights do not add invalid or appliance actions to lights-off', async () => {
+  const proposal = await discover(installation([
+    state('shelly.0.socket.power', 'switch', 'boolean', true),
+    state('zigbee.0.rgb.color', 'level.color.rgb', 'string', true),
+    state('zigbee.0.light.power', 'switch.light', 'boolean', true),
+  ]), read);
+  assert.equal(proposal.devices.find((d) => d.states.power === 'shelly.0.socket.power').type, 'switch');
+  assert.equal(proposal.devices.find((d) => d.states.color === 'zigbee.0.rgb.color').type, 'light');
+  assert.deepEqual(proposal.scenes.find((s) => s.id === 'alle_lichter_aus').actions, [
+    { state: 'zigbee.0.light.power', value: false },
+  ]);
+});
+
+test('ioBroker loads full discovery metadata but keeps datapoint search state-only', () => {
+  const source = new IoBrokerSource();
+  source.client = {
+    emit(event, system, type, range, callback) {
+      assert.equal(event, 'getObjectView');
+      const rows = {
+        state: [state('custom.0.lamp.on', 'switch.light', 'boolean', true)],
+        channel: [{ _id: 'custom.0.lamp', type: 'channel', common: { name: 'Lampe' } }],
+        device: [],
+        enum: [{ _id: 'enum.rooms.study', type: 'enum', common: { name: 'Büro', members: ['custom.0.lamp'] } }],
+      }[type];
+      callback(null, { rows: rows.map((o) => ({ id: o._id, value: o })) });
+    },
+  };
+  source.loadObjects();
+  assert.equal(source.discoveryObjects.size, 3);
+  assert.equal(source.discoveryObjects.get('custom.0.lamp.on').common.role, 'switch.light');
+  assert.deepEqual(source.search('').map((o) => o.id), ['custom.0.lamp.on']);
+});
+
+test('missing metadata views leave state discovery available and report the read error', () => {
+  const source = new IoBrokerSource();
+  source.client = {
+    emit(event, system, type, range, callback) {
+      if (type === 'state') callback(null, { rows: [{ id: 'hue.0.a.on', value: state('hue.0.a.on', 'switch.light', 'boolean', true) }] });
+      else callback('metadata unavailable');
+    },
+  };
+  source.loadObjects();
+  assert.equal(source.objects.size, 1);
+  assert.equal(source.discoveryObjects.size, 1);
+  assert.match(source.error, /metadata unavailable/);
+});
+
+test('discovery readiness waits for all metadata views and tolerates empty views', async () => {
+  const source = new IoBrokerSource();
+  const pending = new Map();
+  source.client = {
+    emit(event, system, type, range, callback) {
+      if (type === 'state') callback(null, { rows: [{ id: 'a.0.on', value: state('a.0.on', 'switch.light', 'boolean', true) }] });
+      else pending.set(type, callback);
+    },
+  };
+  source.loadObjects();
+  let ready = false;
+  source.discoveryReady.then(() => { ready = true; });
+  pending.get('channel')(null, { rows: [] });
+  pending.get('device')(null, { rows: [] });
+  await Promise.resolve();
+  assert.equal(ready, false);
+  pending.get('enum')(null, { rows: [{ id: 'enum.rooms.office', value: { common: { name: 'Büro', members: ['a.0.on'] } } }] });
+  await source.discoveryReady;
+  assert.equal(ready, true);
+  assert.equal(source.discoveryObjects.has('enum.rooms.office'), true);
 });

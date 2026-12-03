@@ -1,10 +1,10 @@
 /**
  * Philips Hue (adapter `hue`): lights and smart plugs, and the saved scenes of room groups.
  */
-import { guessRoom, parentOf, sceneIcon, slug } from './names.js';
+import { guessRoom, objectName, parentOf, sceneIcon, slug } from './names.js';
 
 /** Adds the lights and plugs and collects the scenes of the room groups. */
-export function discoverHue({ byId, rooms, add, matching, scenes }) {
+export function discoverHue({ byId, objects, rooms, add, matching, scenes }) {
   // lights and plugs: an "on" switch with a "reachable" sibling; without a level/bri datapoint it is a plug
   const hueOn = matching(/^hue\.\d+\..+\.on$/, (o) => o.role === 'switch.light' && byId.has(`${parentOf(o.id)}.reachable`));
   for (const o of hueOn) {
@@ -31,16 +31,17 @@ export function discoverHue({ byId, rooms, add, matching, scenes }) {
   }
 
   // Hue room groups expose their saved scenes as buttons (scene_*)
-  for (const group of ['Wohnzimmer', 'Esszimmer']) {
-    const buttons = matching(new RegExp(`^hue\\.\\d+\\.[^.]+\\.${group}\\.scene_`), (o) => o.role === 'button');
-    for (const b of buttons) {
-      const label = b.name.replace(/^Scene\s+/i, '');
-      scenes.push({
-        id: `hue_${slug(group)}_${slug(label)}`,
-        name: `${group}: ${label}`,
-        icon: sceneIcon(label),
-        actions: [{ state: b.id, value: true }],
-      });
-    }
+  const buttons = matching(/^hue\.\d+\..+\.scene_[^.]+$/, (o) => o.role === 'button');
+  for (const b of buttons) {
+    const base = parentOf(b.id);
+    const group = objectName(objects?.get(base)?.common?.name) || base.split('.').pop();
+    const label = b.name.replace(/^Scene\s+/i, '');
+    const id = `hue_${slug(group)}_${slug(label)}`;
+    scenes.push({
+      id: scenes.some((scene) => scene.id === id) ? `hue_${slug(base)}_${slug(label)}` : id,
+      name: `${group}: ${label}`,
+      icon: sceneIcon(label),
+      actions: [{ state: b.id, value: true }],
+    });
   }
 }

@@ -5,7 +5,9 @@
 /** Datapoints of the energy flow, or null without a power station. */
 export function discoverE3dc({ byId }) {
   let energy = null;
-  const e3 = (name) => (byId.has(`e3dc-rscp.0.EMS.${name}`) ? `e3dc-rscp.0.EMS.${name}` : undefined);
+  const production = [...byId.keys()].filter((id) => /^e3dc-rscp\.\d+\.EMS\.POWER_PV$/.test(id)).sort()[0];
+  const base = production?.slice(0, -'POWER_PV'.length);
+  const e3 = (name) => (base && byId.has(`${base}${name}`) ? `${base}${name}` : undefined);
   if (e3('POWER_PV')) {
     energy = {
       enabled: true,
