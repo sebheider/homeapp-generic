@@ -440,18 +440,20 @@ Der Server öffnet jeden Stream nur **einmal**, egal wie viele Geräte zuschauen
 
 ### Automatische Erkennung
 
-*Einstellungen → Geräte → Automatisch erkennen* (benötigt eine Live-Verbindung). Erkannt werden derzeit:
+*Einstellungen → Geräte → Automatisch erkennen* (benötigt eine Live-Verbindung). `@iobroker/type-detector` erkennt adapterunabhängig Lichter, Dimmer, RGB-Lampen (Hex-Farbe), Steckdosen, Rollläden, Thermostate sowie Temperatur-, Luftfeuchte-, Helligkeits-, Luftdruck-, Bewegungs-, Tür-/Fenster-, Rauch- und Wassersensoren anhand von `common.role` und `enum.functions.*`.
+
+Die bisherigen Adapterregeln bleiben als **Fallback bei fehlenden Metadaten** und für Spezialfunktionen erhalten; bereits erkannte Geräte werden nicht doppelt vorgeschlagen:
 
 | Adapter | Erkannte Geräte |
 |---------|-----------------|
-| `hue` | Lampen (Dimmer), Steckdosen, Szenen der Räume Wohnzimmer/Esszimmer |
+| `hue` | Lampen (Dimmer), Steckdosen, Szenen aller Gruppen |
 | `hm-rpc` (Homematic / IP) | Heizkörper-Thermostate (+ Luftfeuchte), Rollladenaktoren, Schaltaktoren, Dimmer, Helligkeits- und Temperatursensoren |
-| `e3dc-rscp` | PV, Hausverbrauch, Netz, Batterie, Ladestand, Wallbox, Autarkie, Eigenverbrauch |
+| `e3dc-rscp` (beliebige Instanz) | PV, Hausverbrauch, Netz, Batterie, Ladestand, Wallbox, Autarkie, Eigenverbrauch |
 | `daikin-cloud` | Klimaanlagen (je Betriebsart ein Sollwert), Altherma-Wärmepumpe mit Warmwasser |
-| `mqtt` (WeatherMan) | Wetterstation |
+| `mqtt` (WeatherMan-kompatible Datenpunkte, beliebige Instanz/Topic) | Wetterstation |
 | `navimow` | Navimow-Mähroboter (Zustand, Akku, Fortschritt, Position, Karte, Knöpfe), siehe [Mähroboter](#mähroboter-navimow) |
 
-Die Erkennung ist ein **Vorschlag**: Du entscheidest, ob bestehende Einträge ersetzt oder ergänzt werden, und speicherst danach. Räume aus Namen wie `EG - Küche - Rollade` werden automatisch gebildet.
+Die Erkennung ist ein **Vorschlag**: Du entscheidest, ob bestehende Einträge ersetzt oder ergänzt werden, und speicherst danach. Räume werden zuerst aus `enum.rooms.*` übernommen (Zuordnung am Datenpunkt vor Kanal vor Gerät). Ohne Zuordnung greift weiterhin die bisherige Namensauswertung, z. B. `EG - Küche - Rollade`. Dafür werden zusätzlich zu Datenpunkten auch Kanal-, Geräte- und Aufzählungsobjekte gelesen; fehlen diese, bleibt die bisherige Erkennung verfügbar. Rollladenbereiche wie 0–1 werden auf die Prozentanzeige umgerechnet. Bei mehreren E3/DC-Anlagen bzw. MQTT-Wetterstationen wird für den jeweiligen Dashboard-Block die erste nach Datenpunkt-ID verwendet, ohne Instanzen zu vermischen. MQTT-Topics müssen die WeatherMan-Datenpunktnamen enthalten (`temperatur` und mindestens einen Wind-, Luftdruck- oder Regenwert); das bisherige Topic `WeatherMan` bleibt unterstützt.
 
 ### Manuell
 

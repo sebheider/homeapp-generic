@@ -1,7 +1,7 @@
 import { motion } from 'motion/react';
 import { Square, ChevronUp, ChevronDown } from 'lucide-react';
 import type { Device } from '../../lib/types';
-import { clamp, toNum } from '../../lib/format';
+import { positionScale, toNum } from '../../lib/format';
 import { Slider, useStaticVisuals } from '../ui';
 import { useVals, useSet, Head } from './shared';
 
@@ -11,9 +11,11 @@ export function BlindCard({ d }: { d: Device }) {
   const v = useVals(d);
   const set = useSet();
   const invert = Boolean(d.options.invert);
-  const raw = clamp(toNum(v.position), 0, 100);
-  const open = invert ? 100 - raw : raw;
-  const write = (openPct: number) => set(d.states.position, invert ? 100 - openPct : openPct);
+  const min = toNum(d.options.positionMin, 0);
+  const max = toNum(d.options.positionMax, 100);
+  const scale = positionScale(min, max, invert);
+  const open = scale.percent(v.position);
+  const write = (openPct: number) => set(d.states.position, scale.value(openPct));
   const closedH = 100 - open;
   return (
     <div className="glass tile tone-cool p-4 flex flex-col gap-3">

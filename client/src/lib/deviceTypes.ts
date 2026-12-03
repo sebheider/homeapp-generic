@@ -103,7 +103,11 @@ export const DEVICE_TYPES: Record<DeviceType, DeviceTypeInfo> = {
     label: 'Rollladen / Jalousie',
     icon: 'blinds',
     fields: [{ key: 'position', label: 'Position (0–100 %)', required: true }],
-    options: [{ key: 'invert', label: 'Position invertieren (0 = offen)', kind: 'bool' }],
+    options: [
+      { key: 'invert', label: 'Position invertieren (0 = offen)', kind: 'bool' },
+      { key: 'positionMin', label: 'Minimaler Positionswert', kind: 'number', placeholder: '0' },
+      { key: 'positionMax', label: 'Maximaler Positionswert', kind: 'number', placeholder: '100' },
+    ],
   },
   sensor: {
     label: 'Sensor',

@@ -54,6 +54,27 @@ export const sceneIcon = (label) => SCENE_ICONS.find(([re]) => re.test(label))?.
 /** Parent of an ioBroker id (everything before the last dot). */
 export const parentOf = (id) => id.slice(0, id.lastIndexOf('.'));
 
+export const objectName = (name) => (name && typeof name === 'object' ? name.de || name.en || Object.values(name)[0] : name) || '';
+
+/** Explicit room membership, with state assignments taking precedence over channel/device assignments. */
+export function enumRoomLookup(objects) {
+  const members = new Map();
+  for (const [id, o] of [...objects].sort(([a], [b]) => a.localeCompare(b))) {
+    if (!id.startsWith('enum.rooms.')) continue;
+    for (const member of o.common?.members || []) {
+      if (!members.has(member)) members.set(member, objectName(o.common.name) || id.slice('enum.rooms.'.length));
+    }
+  }
+  return (ids) => {
+    let level = [...ids];
+    while (level.length) {
+      for (const id of level) if (members.has(id)) return members.get(id);
+      level = [...new Set(level.map(parentOf).filter((id) => id.includes('.')))];
+    }
+    return null;
+  };
+}
+
 /** The first three segments of an id: adapter, instance and device ("hm-rpc.0.ABC123"). */
 export const deviceOf = (id) => id.split('.').slice(0, 3).join('.');
 
